@@ -16,6 +16,7 @@
          vẫn chạy ở chế độ offline (tra cứu lý thuyết có sẵn).
 ==============================================================
 """
+import base64
 import html
 import json
 import os
@@ -6385,6 +6386,23 @@ def _youtube_id(gia_tri):
     return ma if re.fullmatch(r"[A-Za-z0-9_-]{11}", ma) else ""
 
 
+def _ice_servers():
+    servers = [
+        {"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+        {"urls": "stun:stun.cloudflare.com:3478"},
+    ]
+    turn_urls = [u.strip() for u in os.environ.get("ONTHI10_TURN_URLS", "").split(",") if u.strip()]
+    username = os.environ.get("ONTHI10_TURN_USERNAME", "").strip()
+    credential = os.environ.get("ONTHI10_TURN_CREDENTIAL", "").strip()
+    secret = os.environ.get("ONTHI10_TURN_STATIC_SECRET", "").strip()
+    if turn_urls and secret and not credential:
+        username = f"{int(time.time()) + 3600}:{secrets.token_hex(8)}"
+        credential = base64.b64encode(hmac.new(secret.encode(), username.encode(), hashlib.sha1).digest()).decode()
+    if turn_urls and username and credential:
+        servers.append({"urls": turn_urls, "username": username, "credential": credential})
+    return servers
+
+
 def _thanh_vien_truc_tiep(phong_id):
     now = time.time()
     with _NHOM_KHOA:
@@ -6627,6 +6645,8 @@ def _lop_get(self, g, nguoi):
                         "chu": cong_khai(chu) if chu else None, "so_online": len(tv),
                         "co_video": bool(p0.get("video_id"))})
         return _tra(self, ket)
+    if p == "/api/nhom/ice-servers":
+        return _tra(self, {"iceServers": _ice_servers()})
     if p.startswith("/api/nhom/"):
         phan = p[len("/api/nhom/"):].split("/")
         phong_id = phan[0]
@@ -6908,7 +6928,7 @@ def _lop_post(self, g, nguoi):
             to_uid = du.get("to")
             loai = du.get("loai")
             payload = du.get("du_lieu")
-            if not _uid_hop_le(to_uid) or to_uid == nguoi["id"] or loai not in ("offer", "answer", "ice"):
+            if not _uid_hop_le(to_uid) or to_uid == nguoi["id"] or loai not in ("offer", "answer", "ice", "renegotiate"):
                 return _tra(self, {"loi": "Tín hiệu không hợp lệ"}, 400)
             if not any(x["uid"] == to_uid for x in _thanh_vien_truc_tiep(rid)) or not isinstance(payload, dict):
                 return _tra(self, {"loi": "Người nhận không còn trong phòng"}, 404)
@@ -6918,7 +6938,7 @@ def _lop_post(self, g, nguoi):
                 return _tra(self, {"loi": "Tín hiệu SDP không hợp lệ"}, 400)
             if loai == "ice":
                 candidate = payload.get("candidate")
-                if not isinstance(candidate, dict) or not isinstance(candidate.get("candidate"), str):
+                if not isinstance(candidate, str) or not candidate or len(candidate) > 4096:
                     return _tra(self, {"loi": "Tín hiệu ICE không hợp lệ"}, 400)
             if len(json.dumps(payload, ensure_ascii=False)) > 30000:
                 return _tra(self, {"loi": "Tín hiệu quá lớn"}, 413)
@@ -7188,10 +7208,12 @@ window.lhXemBaiChiTiet=async id=>{
 window.lhLuuNhanXet=async id=>{try{await gui('/api/lop/bai-lam/'+id+'/nhan-xet',{diem:$('lhDiem').value,nhan_xet:$('lhNhanXet').value});await veBaiLamGV();alert('Đã lưu nhận xét.')}catch(e){alert(e.message)}};
 
 let NH_DS=[],PHONG=null,NH_TV=[],NH_HOST=false,NH_HOST_ID='',NH_VIDEO={},NH_VIDEO_ID='',NH_SSE=null,NH_LOCAL=null,NH_PEERS={},NH_PLAYER=null,NH_PLAYER_ID='',NH_YT_READY=false,NH_TIMER=null;
+let NH_ICE_SERVERS=[],NH_ICE_CHO={},NH_HANG_TIN_HIEU={},NH_POLITE={},NH_RETRY={},NH_RENEGOTIATE={},NH_REMOTE={};
 const nhDong=s=>esc(s).replace(/\n/g,'<br>');
+function nhDongPeers(){for(const pc of Object.values(NH_PEERS))pc.close();NH_PEERS={};NH_ICE_CHO={};NH_HANG_TIN_HIEU={};NH_POLITE={};NH_RETRY={};NH_RENEGOTIATE={};NH_REMOTE={}}
 async function nhDsPhong(){
   NH_DS=await lay('/api/nhom');
-  $('nhNoiDung').innerHTML=`<div class="nhTop"><h3>Danh sách phòng</h3><button class="nut" onclick="window.nhTaoPhong()">➕ Tạo phòng</button></div><div class="nhRoomList">${NH_DS.length?NH_DS.map(p=>`<div class="lhCard nhRoom" onclick="window.nhVaoPhong('${p.id}')"><span class="lhBadge">${p.so_online} đang online</span><h3 style="margin-top:9px">${esc(p.ten)}</h3><p>${nhDong(p.mo_ta||'Chưa có mô tả.')}</p><p>Chủ phòng: ${esc(p.chu?p.chu.ten:'—')}${p.co_video?' · Có video':''}</p></div>`).join(''):'<div class="lhEmpty">Chưa có phòng học nhóm. Hãy tạo phòng đầu tiên.</div>'}</div><p class="nhNote">Video và micro hoạt động trực tiếp giữa các thiết bị qua WebRTC. Trình duyệt có thể yêu cầu cho phép camera/micro; nếu mạng hạn chế, có thể cần TURN.</p>`;
+  $('nhNoiDung').innerHTML=`<div class="nhTop"><h3>Danh sách phòng</h3><button class="nut" onclick="window.nhTaoPhong()">➕ Tạo phòng</button></div><div class="nhRoomList">${NH_DS.length?NH_DS.map(p=>`<div class="lhCard nhRoom" onclick="window.nhVaoPhong('${p.id}')"><span class="lhBadge">${p.so_online} đang online</span><h3 style="margin-top:9px">${esc(p.ten)}</h3><p>${nhDong(p.mo_ta||'Chưa có mô tả.')}</p><p>Chủ phòng: ${esc(p.chu?p.chu.ten:'—')}${p.co_video?' · Có video':''}</p></div>`).join(''):'<div class="lhEmpty">Chưa có phòng học nhóm. Hãy tạo phòng đầu tiên.</div>'}</div><p class="nhNote">Video và micro ưu tiên kết nối trực tiếp; nếu mạng chặn kết nối trực tiếp, có thể cần máy chủ TURN để chuyển tiếp video đã mã hóa.</p>`;
 }
 window.moNhomHoc=async()=>{
   if(!await batBuocDangNhap())return;moTab('nhomhoc');
@@ -7207,12 +7229,12 @@ window.nhTaoPhong=async()=>{
 };
 async function nhVePhong(p){
   NH_TV=p.thanh_vien||[];NH_HOST=p.chu_id===ME.id;NH_HOST_ID=p.chu_id||'';NH_VIDEO=p.video||{};NH_VIDEO_ID=p.video_id||'';
-  $('nhNoiDung').innerHTML=`<div class="nhTop"><h3>${esc(p.ten)}</h3><span class="lhBadge">${NH_TV.length} thành viên</span><button class="nut phu2 nho" style="margin-top:0" onclick="window.nhRoiPhong()">← Rời phòng</button></div><div class="nhThanhVien" id="nhThanhVien">${nhChipTV()}</div><div class="nhGrid"><div><div class="nhPanel"><h3>🎥 Video họp nhóm</h3><div class="nhControls"><button class="nut nho" id="nhBat" onclick="window.nhBatVideo()">Bật camera/micro</button><button class="nut phu2 nho" id="nhMic" onclick="window.nhMic()">Tắt micro</button><button class="nut phu2 nho" id="nhCam" onclick="window.nhCam()">Tắt camera</button></div><div class="nhVideoGrid" id="nhVideoGrid"><div class="nhVideo" id="nhLocalBox"><span>Camera của bạn chưa bật</span><video id="nhLocal" autoplay playsinline muted style="display:none"></video><b>Bạn</b></div></div></div><div class="nhPanel nhWatch"><h3>▶️ Xem video cùng nhau</h3><div id="nhVideoDieuKhien"></div><div id="nhPlayerGo"><div class="nhVideo" style="aspect-ratio:16/9">Chưa có video YouTube</div></div><p class="nhNote">Chủ phòng dán liên kết YouTube và điều khiển phát/tạm dừng; các thành viên được đồng bộ.</p></div></div><div class="nhPanel nhChat"><h3>💬 Trò chuyện</h3><div class="nhTin" id="nhTin"></div><form id="nhChatForm" class="nhChatForm"><input id="nhTinNhap" maxlength="1000" autocomplete="off" placeholder="Nhập tin nhắn…"><button class="nut">Gửi</button></form></div></div>`;
+  $('nhNoiDung').innerHTML=`<div class="nhTop"><h3>${esc(p.ten)}</h3><span class="lhBadge">${NH_TV.length} thành viên</span><button class="nut phu2 nho" style="margin-top:0" onclick="window.nhRoiPhong()">← Rời phòng</button></div><div class="nhThanhVien" id="nhThanhVien">${nhChipTV()}</div><div class="nhGrid"><div><div class="nhPanel"><h3>🎥 Video họp nhóm</h3><div class="nhControls"><button class="nut nho" id="nhBat" onclick="window.nhBatVideo()">Bật camera/micro</button><button class="nut phu2 nho" id="nhMic" onclick="window.nhMic()">Tắt micro</button><button class="nut phu2 nho" id="nhCam" onclick="window.nhCam()">Tắt camera</button><button class="nut phu2 nho" onclick="window.nhKhoiPhucVideo()">Thử lại video</button></div><div class="nhVideoGrid" id="nhVideoGrid"><div class="nhVideo" id="nhLocalBox"><span>Camera của bạn chưa bật</span><video id="nhLocal" autoplay playsinline muted style="display:none"></video><b>Bạn</b></div></div></div><div class="nhPanel nhWatch"><h3>▶️ Xem video cùng nhau</h3><div id="nhVideoDieuKhien"></div><div id="nhPlayerGo"><div class="nhVideo" style="aspect-ratio:16/9">Chưa có video YouTube</div></div><p class="nhNote">Chủ phòng dán liên kết YouTube và điều khiển phát/tạm dừng; các thành viên được đồng bộ.</p></div></div><div class="nhPanel nhChat"><h3>💬 Trò chuyện</h3><div class="nhTin" id="nhTin"></div><form id="nhChatForm" class="nhChatForm"><input id="nhTinNhap" maxlength="1000" autocomplete="off" placeholder="Nhập tin nhắn…"><button class="nut">Gửi</button></form></div></div>`;
   $('nhChatForm').onsubmit=async e=>{e.preventDefault();await nhGuiTin()};
   nhVeTin(p.tin_nhan||[]);nhVeVideo();
   if(NH_LOCAL){const v=$('nhLocal');v.srcObject=NH_LOCAL;v.style.display='block';$('nhLocalBox').querySelector('span').style.display='none';$('nhBat').textContent='Tắt camera/micro';$('nhBat').onclick=window.nhTatVideo}
   NH_SSE=new EventSource('/api/nhom/su-kien?room='+encodeURIComponent(PHONG));NH_SSE.onmessage=nhNhanSuKien;
-  if(NH_LOCAL)for(const tv of NH_TV)if(tv.id!==ME.id)await nhTaoPeer(tv.id,tv.ten,true);
+  if(NH_LOCAL)for(const tv of NH_TV)if(tv.id!==ME.id)await nhTaoPeer(tv.id,tv.ten,ME.id<tv.id);
   clearInterval(NH_TIMER);if(NH_HOST)NH_TIMER=setInterval(()=>{if(NH_PLAYER&&NH_PLAYER.getCurrentTime){const st=NH_PLAYER.getPlayerState();nhGuiVideo('trang-thai',{trang_thai:st===1?'phat':st===2?'tam_dung':st===0?'ket_thuc':NH_VIDEO.trang_thai||'tam_dung',thoi_gian:NH_PLAYER.getCurrentTime(),toc_do:NH_PLAYER.getPlaybackRate()||1}).catch(()=>{})}},5000);
 }
 function nhChipTV(){return NH_TV.map(u=>`<span class="lhBadge ${u.id===ME.id?'gv':''}">${u.id===NH_HOST_ID?'👑 ':''}${esc(u.ten)}</span>`).join('')||'<span class="nhNote">Chưa có thành viên trực tuyến.</span>'}
@@ -7222,22 +7244,22 @@ async function nhGuiTin(){const noi=$('nhTinNhap').value.trim();if(!noi)return;t
 window.nhVaoPhong=async id=>{
   if(PHONG===id)return;
   try{
-    if(PHONG){await gui('/api/nhom/'+PHONG+'/roi',{});if(NH_SSE)NH_SSE.close();for(const pc of Object.values(NH_PEERS))pc.close();NH_PEERS={};if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;if(NH_PLAYER){NH_PLAYER.destroy();NH_PLAYER=null}clearInterval(NH_TIMER)}
-    PHONG=id;await gui('/api/nhom/'+id+'/tham-gia',{});moTab('nhomhoc');await nhVePhong(await lay('/api/nhom/'+id));
+    if(PHONG){await gui('/api/nhom/'+PHONG+'/roi',{});if(NH_SSE)NH_SSE.close();nhDongPeers();if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;if(NH_PLAYER){NH_PLAYER.destroy();NH_PLAYER=null}clearInterval(NH_TIMER)}
+    PHONG=id;await nhTaiIce();await gui('/api/nhom/'+id+'/tham-gia',{});moTab('nhomhoc');await nhVePhong(await lay('/api/nhom/'+id));
   }catch(e){PHONG=null;alert(e.message)}
 };
 window.nhRoiPhong=async()=>{
   const old=PHONG;if(!old)return;PHONG=null;
   try{await gui('/api/nhom/'+old+'/roi',{})}catch(e){}
-  if(NH_SSE)NH_SSE.close();NH_SSE=null;clearInterval(NH_TIMER);for(const pc of Object.values(NH_PEERS))pc.close();NH_PEERS={};if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;if(NH_PLAYER){NH_PLAYER.destroy();NH_PLAYER=null}NH_PLAYER_ID='';
+  if(NH_SSE)NH_SSE.close();NH_SSE=null;clearInterval(NH_TIMER);nhDongPeers();if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;if(NH_PLAYER){NH_PLAYER.destroy();NH_PLAYER=null}NH_PLAYER_ID='';
   try{
-  const ds=await lay('/api/nhom');$('nhNoiDung').innerHTML=`<div class="nhTop"><h3>Danh sách phòng</h3><button class="nut" onclick="window.nhTaoPhong()">➕ Tạo phòng</button></div><div class="nhRoomList">${ds.length?ds.map(x=>`<div class="lhCard nhRoom" onclick="window.nhVaoPhong('${x.id}')"><span class="lhBadge">${x.so_online} đang online</span><h3 style="margin-top:9px">${esc(x.ten)}</h3><p>${nhDong(x.mo_ta||'Chưa có mô tả.')}</p><p>Chủ phòng: ${esc(x.chu?x.chu.ten:'—')}${x.co_video?' · Có video':''}</p></div>`).join(''):'<div class="lhEmpty">Chưa có phòng học nhóm. Hãy tạo phòng đầu tiên.</div>'}</div><p class="nhNote">Video và micro hoạt động trực tiếp giữa các thiết bị qua WebRTC. Trình duyệt có thể yêu cầu cho phép camera/micro; nếu mạng hạn chế, có thể cần TURN.</p>`;
+  const ds=await lay('/api/nhom');$('nhNoiDung').innerHTML=`<div class="nhTop"><h3>Danh sách phòng</h3><button class="nut" onclick="window.nhTaoPhong()">➕ Tạo phòng</button></div><div class="nhRoomList">${ds.length?ds.map(x=>`<div class="lhCard nhRoom" onclick="window.nhVaoPhong('${x.id}')"><span class="lhBadge">${x.so_online} đang online</span><h3 style="margin-top:9px">${esc(x.ten)}</h3><p>${nhDong(x.mo_ta||'Chưa có mô tả.')}</p><p>Chủ phòng: ${esc(x.chu?x.chu.ten:'—')}${x.co_video?' · Có video':''}</p></div>`).join(''):'<div class="lhEmpty">Chưa có phòng học nhóm. Hãy tạo phòng đầu tiên.</div>'}</div><p class="nhNote">Video và micro ưu tiên kết nối trực tiếp; nếu mạng chặn kết nối trực tiếp, có thể cần máy chủ TURN để chuyển tiếp video đã mã hóa.</p>`;
   }catch(e){$('nhNoiDung').innerHTML=`<div class="lhLoi">${esc(e.message)}</div>`}
 };
 window.nhRoiKhiChuyenTab=t=>{
   if(!PHONG||t==='nhomhoc')return;
   const old=PHONG;PHONG=null;if(NH_SSE)NH_SSE.close();NH_SSE=null;clearInterval(NH_TIMER);
-  for(const pc of Object.values(NH_PEERS))pc.close();NH_PEERS={};
+  nhDongPeers();
   if(NH_LOCAL)NH_LOCAL.getTracks().forEach(x=>x.stop());NH_LOCAL=null;
   if(NH_PLAYER){NH_PLAYER.destroy();NH_PLAYER=null}NH_PLAYER_ID='';
   gui('/api/nhom/'+old+'/roi',{}).catch(()=>{});
@@ -7245,38 +7267,116 @@ window.nhRoiKhiChuyenTab=t=>{
 async function nhNhanSuKien(e){
   if(!PHONG)return;let ev;try{ev=JSON.parse(e.data)}catch(x){return}const d=ev.du_lieu||{};
   if(ev.ten==='dong-bo'){NH_TV=d.thanh_vien||[];NH_HOST=!!(d.chu&&d.chu.id===ME.id);NH_HOST_ID=d.chu?d.chu.id:(d.chu_id||'');NH_VIDEO=d.video||{};NH_VIDEO_ID=d.video_id||'';$('nhThanhVien').innerHTML=nhChipTV();nhVeTin(d.tin_nhan||[]);nhVeVideo();if(NH_HOST&&!NH_TIMER)NH_TIMER=setInterval(()=>{if(NH_PLAYER&&NH_PLAYER.getCurrentTime){const st=NH_PLAYER.getPlayerState();nhGuiVideo('trang-thai',{trang_thai:st===1?'phat':st===2?'tam_dung':st===0?'ket_thuc':NH_VIDEO.trang_thai||'tam_dung',thoi_gian:NH_PLAYER.getCurrentTime(),toc_do:NH_PLAYER.getPlaybackRate()||1}).catch(()=>{})}},5000)}
-  else if(ev.ten==='roi'){NH_TV=NH_TV.filter(x=>x.id!==d.uid);if($('nhThanhVien'))$('nhThanhVien').innerHTML=nhChipTV();for(const [uid,pc] of Object.entries(NH_PEERS))if(uid===d.uid){pc.close();delete NH_PEERS[uid];const box=$('nhRemote-'+uid);if(box)box.remove()}}
-  else if(ev.ten==='presence'){NH_TV=d.thanh_vien||[];if($('nhThanhVien'))$('nhThanhVien').innerHTML=nhChipTV();if(NH_LOCAL)for(const tv of NH_TV)if(tv.id!==ME.id&&!NH_PEERS[tv.id])await nhTaoPeer(tv.id,tv.ten,true)}
+  else if(ev.ten==='roi'){NH_TV=NH_TV.filter(x=>x.id!==d.uid);if($('nhThanhVien'))$('nhThanhVien').innerHTML=nhChipTV();for(const [uid,pc] of Object.entries(NH_PEERS))if(uid===d.uid){pc.close();delete NH_PEERS[uid];delete NH_REMOTE[uid];const box=$('nhRemote-'+uid);if(box)box.remove()}}
+  else if(ev.ten==='presence'){NH_TV=d.thanh_vien||[];if($('nhThanhVien'))$('nhThanhVien').innerHTML=nhChipTV();if(NH_LOCAL)for(const tv of NH_TV)if(tv.id!==ME.id&&!NH_PEERS[tv.id])await nhTaoPeer(tv.id,tv.ten,ME.id<tv.id)}
   else if(ev.ten==='tin-nhan')nhThemTin(d);
   else if(ev.ten==='video'){NH_VIDEO_ID=d.video_id||'';NH_VIDEO=d.video||{};nhVeVideo()}
   else if(ev.ten==='tin-hieu')await nhXuLyTinHieu(d);
 }
 async function nhGuiTinHieu(to,loai,du_lieu){try{await gui('/api/nhom/'+PHONG+'/tin-hieu',{to,loai,du_lieu})}catch(e){}}
-async function nhTaoPeer(uid,ten,khoiTao){
-  if(uid===ME.id)return;if(NH_PEERS[uid])return NH_PEERS[uid];
-  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});NH_PEERS[uid]=pc;
+async function nhTaiIce(){
+  if(NH_ICE_SERVERS.length)return;
+  try{const d=await lay('/api/nhom/ice-servers');NH_ICE_SERVERS=d.iceServers||[]}catch(e){}
+  if(!NH_ICE_SERVERS.length)NH_ICE_SERVERS=[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}];
+}
+function nhTrangThaiPeer(uid,text){
+  const box=$('nhRemote-'+uid);if(!box)return;
+  const s=box.querySelector('span'),v=$('nhVideo-'+uid);
+  if(s){s.textContent=text;s.style.display='block'}
+  if(v&&!v.srcObject)v.style.display='none';
+}
+async function nhDonIce(uid){
+  const pc=NH_PEERS[uid],ds=NH_ICE_CHO[uid]||[];
+  if(!pc||!pc.remoteDescription)return;
+  NH_ICE_CHO[uid]=[];
+  for(const c of ds){try{await pc.addIceCandidate(c)}catch(e){}}
+}
+async function nhDeXuat(uid,khoiPhuc){
+  const pc=NH_PEERS[uid];if(!pc||pc.signalingState!=='stable')return;
+  pc.makingOffer=true;
+  try{const offer=await pc.createOffer(khoiPhuc?{iceRestart:true}:undefined);await pc.setLocalDescription(offer);await nhGuiTinHieu(uid,'offer',{sdp:offer.sdp,type:offer.type})}catch(e){}finally{pc.makingOffer=false}
+}
+async function nhThemTrack(pc,track){
+  const tr=pc.getTransceivers().find(t=>t.receiver.track.kind===track.kind);
+  if(!tr)return;
+  tr.direction='sendrecv';
+  try{await tr.sender.replaceTrack(track)}catch(e){}
+}
+async function nhTaoPeer(uid,ten,khoiTao,baoThaoMoi=true){
+  if(uid===ME.id)return null;if(NH_PEERS[uid])return NH_PEERS[uid];
+  if(!NH_ICE_SERVERS.length)NH_ICE_SERVERS=[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}];
+  const pc=new RTCPeerConnection({iceServers:NH_ICE_SERVERS,iceCandidatePoolSize:4});NH_PEERS[uid]=pc;NH_POLITE[uid]=ME.id>uid;NH_ICE_CHO[uid]=NH_ICE_CHO[uid]||[];
+  const laOfferer=ME.id<uid;
+  if(laOfferer)for(const kind of ['audio','video'])if(!pc.getTransceivers().some(t=>t.receiver.track.kind===kind))pc.addTransceiver(kind,{direction:'recvonly'});
   if(!$('nhRemote-'+uid))$('nhVideoGrid').insertAdjacentHTML('beforeend',`<div class="nhVideo" id="nhRemote-${uid}"><span>Đang kết nối ${esc(ten||'thành viên')}…</span><video id="nhVideo-${uid}" autoplay playsinline style="display:none"></video><b>${esc(ten||'Thành viên')}</b></div>`);
   pc.onicecandidate=e=>{if(e.candidate)nhGuiTinHieu(uid,'ice',e.candidate.toJSON())};
-  pc.ontrack=e=>{const v=$('nhVideo-'+uid);if(v){v.srcObject=e.streams[0];v.style.display='block';$('nhRemote-'+uid).querySelector('span').style.display='none'}};
-  pc.onconnectionstatechange=()=>{const box=$('nhRemote-'+uid);if(box&&['failed','closed'].includes(pc.connectionState)){const s=box.querySelector('span');s.textContent='Mất kết nối';s.style.display='block'}};
-  if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>pc.addTrack(t,NH_LOCAL));
-  if(khoiTao){const offer=await pc.createOffer();await pc.setLocalDescription(offer);await nhGuiTinHieu(uid,'offer',{sdp:offer.sdp,type:offer.type})}
+  pc.ontrack=e=>{const v=$('nhVideo-'+uid);if(v){const stream=e.streams[0]||NH_REMOTE[uid]||new MediaStream();if(!e.streams[0]&&!stream.getTracks().some(t=>t.id===e.track.id))stream.addTrack(e.track);NH_REMOTE[uid]=stream;v.srcObject=stream;v.style.display='block';const s=$('nhRemote-'+uid).querySelector('span');if(s)s.style.display='none';v.play().catch(()=>{})}};
+  pc.onconnectionstatechange=async()=>{
+    const box=$('nhRemote-'+uid);if(!box)return;
+    if(pc.connectionState==='connected'){const v=$('nhVideo-'+uid);if(v&&v.srcObject){v.style.display='block';box.querySelector('span').style.display='none'}else nhTrangThaiPeer(uid,'Đã kết nối · chờ camera')}
+    else if(pc.connectionState==='connecting')nhTrangThaiPeer(uid,'Đang kết nối…');
+    else if(pc.connectionState==='disconnected')nhTrangThaiPeer(uid,'Đang thử kết nối lại…');
+    else if(pc.connectionState==='failed'){
+      nhTrangThaiPeer(uid,'Mất kết nối · đang thử lại…');const now=Date.now();
+      if(now-(NH_RETRY[uid]||0)>5000){NH_RETRY[uid]=now;try{pc.restartIce()}catch(e){}await nhDeXuat(uid,true)}
+    }
+  };
+  if(NH_LOCAL&&laOfferer)for(const t of NH_LOCAL.getTracks())await nhThemTrack(pc,t);
+  if(khoiTao)await nhDeXuat(uid);
+  else if(NH_LOCAL&&!laOfferer&&baoThaoMoi)await nhGuiTinHieu(uid,'renegotiate',{});
   return pc;
 }
-async function nhXuLyTinHieu(d){
+function nhXuLyTinHieu(d){
+  const uid=d.tu&&d.tu.id;if(!uid||uid===ME.id)return;
+  const truoc=NH_HANG_TIN_HIEU[uid]||Promise.resolve();
+  NH_HANG_TIN_HIEU[uid]=truoc.then(()=>nhXuLyTinHieuLoi(d)).catch(()=>{});
+}
+async function nhXuLyTinHieuLoi(d){
   const uid=d.tu&&d.tu.id,ten=d.tu&&d.tu.ten;if(!uid||uid===ME.id)return;
   let pc=NH_PEERS[uid];
   if(d.loai==='offer'){
-    pc=await nhTaoPeer(uid,ten,false);if(!pc||pc.signalingState!=='stable')return;
-    await pc.setRemoteDescription({type:d.du_lieu.type,sdp:d.du_lieu.sdp});const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await nhGuiTinHieu(uid,'answer',{sdp:answer.sdp,type:answer.type});
-  }else if(pc&&d.loai==='answer'){try{await pc.setRemoteDescription({type:d.du_lieu.type,sdp:d.du_lieu.sdp})}catch(e){}}
-  else if(pc&&d.loai==='ice'){try{await pc.addIceCandidate(d.du_lieu)}catch(e){}}
+    pc=await nhTaoPeer(uid,ten,false,false);if(!pc)return;
+    for(let i=0;pc.makingOffer&&i<40;i++)await new Promise(r=>setTimeout(r,25));
+    const desc={type:d.du_lieu.type,sdp:d.du_lieu.sdp};
+    const vaCham=!pc.makingOffer&&pc.signalingState!=='stable';
+    if(vaCham&&!NH_POLITE[uid])return;
+    try{
+      await pc.setRemoteDescription(desc);
+      if(NH_LOCAL)for(const t of NH_LOCAL.getTracks())await nhThemTrack(pc,t);
+      const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await nhGuiTinHieu(uid,'answer',{sdp:answer.sdp,type:answer.type});
+    }catch(e){return}
+    await nhDonIce(uid);
+    if(pc.signalingState==='stable'&&NH_RENEGOTIATE[uid]){delete NH_RENEGOTIATE[uid];if(ME.id<uid)await nhDeXuat(uid)}
+  }else if(pc&&d.loai==='answer'){
+    try{await pc.setRemoteDescription({type:d.du_lieu.type,sdp:d.du_lieu.sdp});await nhDonIce(uid);if(NH_RENEGOTIATE[uid]){delete NH_RENEGOTIATE[uid];if(ME.id<uid)await nhDeXuat(uid)}}catch(e){}
+  }else if(d.loai==='ice'){
+    NH_ICE_CHO[uid]=NH_ICE_CHO[uid]||[];
+    if(pc&&pc.remoteDescription){try{await pc.addIceCandidate(d.du_lieu)}catch(e){}}
+    else NH_ICE_CHO[uid].push(d.du_lieu);
+  }else if(d.loai==='renegotiate'){
+    if(!pc)pc=await nhTaoPeer(uid,ten,true);
+    else{
+      for(let i=0;pc.makingOffer&&i<40;i++)await new Promise(r=>setTimeout(r,25));
+      if(pc.signalingState==='have-local-offer'){try{await pc.setLocalDescription({type:'rollback'})}catch(e){}}
+      if(pc.signalingState==='stable'){if(ME.id<uid)await nhDeXuat(uid)}
+      else NH_RENEGOTIATE[uid]=true;
+    }
+  }
 }
 window.nhBatVideo=async()=>{
   if(!navigator.mediaDevices||!window.RTCPeerConnection)return alert('Trình duyệt này không hỗ trợ gọi video WebRTC.');
-  try{NH_LOCAL=await navigator.mediaDevices.getUserMedia({video:true,audio:true});const v=$('nhLocal');v.srcObject=NH_LOCAL;v.style.display='block';$('nhLocalBox').querySelector('span').style.display='none';$('nhBat').textContent='Tắt camera/micro';$('nhBat').onclick=window.nhTatVideo;for(const tv of NH_TV)if(tv.id!==ME.id)await nhTaoPeer(tv.id,tv.ten,true)}catch(e){alert('Không bật được camera/micro. Hãy kiểm tra quyền truy cập của trình duyệt.')}
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true})}catch(e){return alert('Không bật được camera/micro. Hãy kiểm tra quyền truy cập của trình duyệt.')}
+  NH_LOCAL=stream;const v=$('nhLocal');v.srcObject=NH_LOCAL;v.style.display='block';$('nhLocalBox').querySelector('span').style.display='none';$('nhBat').textContent='Tắt camera/micro';$('nhBat').onclick=window.nhTatVideo;
+  try{
+    for(const tv of NH_TV){if(tv.id===ME.id)continue;const daCo=!!NH_PEERS[tv.id],pc=await nhTaoPeer(tv.id,tv.ten,false);for(const t of NH_LOCAL.getTracks())await nhThemTrack(pc,t);if(ME.id<tv.id)await nhDeXuat(tv.id);else if(daCo)await nhGuiTinHieu(tv.id,'renegotiate',{})}
+  }catch(e){for(const tv of NH_TV)if(tv.id!==ME.id)nhTrangThaiPeer(tv.id,'Đang thử kết nối lại…')}
 };
-window.nhTatVideo=()=>{if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;for(const pc of Object.values(NH_PEERS))pc.close();NH_PEERS={};$('nhVideoGrid').querySelectorAll('[id^=nhRemote-]').forEach(x=>x.remove());const v=$('nhLocal');v.srcObject=null;v.style.display='none';$('nhLocalBox').querySelector('span').style.display='block';$('nhBat').textContent='Bật camera/micro';$('nhBat').onclick=window.nhBatVideo};
+window.nhKhoiPhucVideo=async()=>{
+  if(!NH_LOCAL)return alert('Bạn chưa bật camera/micro.');
+  nhDongPeers();$('nhVideoGrid').querySelectorAll('[id^=nhRemote-]').forEach(x=>x.remove());
+  for(const tv of NH_TV)if(tv.id!==ME.id)await nhTaoPeer(tv.id,tv.ten,ME.id<tv.id);
+};
+window.nhTatVideo=()=>{if(NH_LOCAL)NH_LOCAL.getTracks().forEach(t=>t.stop());NH_LOCAL=null;nhDongPeers();$('nhVideoGrid').querySelectorAll('[id^=nhRemote-]').forEach(x=>x.remove());const v=$('nhLocal');v.srcObject=null;v.style.display='none';$('nhLocalBox').querySelector('span').style.display='block';$('nhBat').textContent='Bật camera/micro';$('nhBat').onclick=window.nhBatVideo};
 window.nhMic=()=>{if(!NH_LOCAL)return alert('Bạn chưa bật micro.');NH_LOCAL.getAudioTracks().forEach(t=>t.enabled=!t.enabled);$('nhMic').textContent=NH_LOCAL.getAudioTracks()[0].enabled?'Tắt micro':'Bật micro'};
 window.nhCam=()=>{if(!NH_LOCAL)return alert('Bạn chưa bật camera.');NH_LOCAL.getVideoTracks().forEach(t=>t.enabled=!t.enabled);$('nhCam').textContent=NH_LOCAL.getVideoTracks()[0].enabled?'Tắt camera':'Bật camera'};
 
