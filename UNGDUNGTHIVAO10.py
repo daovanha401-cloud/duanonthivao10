@@ -26,9 +26,9 @@ import webbrowser
 from urllib.parse import urlparse, parse_qs
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-PORT = int(os.environ.get("PORT", "8000"))
+PORT = int(os.environ.get("PORT", "8100"))
 NGAY_THI = "2027-06-01"   # Ngày thi dự kiến (sửa theo tỉnh/thành của bạn)
-# cloudflared tunnel --url http://localhost:8000
+# cloudflared tunnel --url http://localhost:8100
 # ---- Cấu hình TRỢ LÝ AI ----
 API_KEY = ""                 # Dán khóa API Anthropic vào giữa hai dấu ngoặc kép (KHÔNG chia sẻ file khi đã dán khóa)
 MODEL_AI = "claude-opus-5-5" # Mô hình AI sử dụng

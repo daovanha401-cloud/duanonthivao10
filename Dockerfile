@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY ung_dung_thi_vao_10.py ./ung_dung_thi_vao_10.py
+COPY UNGDUNGTHIVAO10.py ./UNGDUNGTHIVAO10.py
 COPY de_thi ./de_thi
 
 RUN mkdir -p /app/data \
@@ -17,4 +17,4 @@ USER appuser
 
 EXPOSE 10000
 
-CMD ["python", "ung_dung_thi_vao_10.py"]
+CMD ["python", "UNGDUNGTHIVAO10.py"]
