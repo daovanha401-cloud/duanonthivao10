@@ -1,0 +1,21 @@
+name: Keep Render service awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-render-awake
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping health endpoint
+        run: curl --fail --silent --show-error --retry 2 --retry-all-errors --retry-delay 20 --max-time 90 "https://ungdungthivao10.onrender.com/api/lop/trang-thai" > /dev/null
