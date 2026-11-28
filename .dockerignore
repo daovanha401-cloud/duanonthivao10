@@ -1,0 +1,8 @@
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+tai_khoan.json
+du_lieu_lop.json
+.render_deploy/
+public_site/

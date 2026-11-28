@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: onthi-vao-10-daovanha401
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/lop/trang-thai
+    autoDeployTrigger: commit
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: ONTHI10_DATA_DIR
+        value: /app/data
+      - key: ONTHI10_QUAN_TRI
+        sync: false

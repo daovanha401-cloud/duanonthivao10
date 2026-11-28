@@ -1,0 +1,29 @@
+# ============ FILE MẪU — file nào bắt đầu bằng dấu _ sẽ bị bỏ qua ============
+# Cách thêm đề thật:
+#   1. Copy file này, đổi tên (KHÔNG bắt đầu bằng dấu _), ví dụ: ts10_toan_2025.txt
+#   2. Sửa phần đầu (trước dòng ---) và chép các câu hỏi vào, mỗi câu theo mẫu bên dưới
+#   3. Chạy lại web -> đề xuất hiện ở mục "Đề thi"
+# Môn: toan | van | anh        Loại: gk1 | ck1 | gk2 | ck2 | ts10
+# Mỗi câu có 4 đáp án A, B, C, D; dòng "Đáp án:" ghi chữ cái đúng; dòng "Giải:" có thể bỏ trống.
+Tên: Đề tuyển sinh 10 môn Toán (đề mẫu để thử)
+Môn: toan
+Loại: ts10
+Năm: 2025
+Nguồn: Ghi nguồn đề ở đây (vd: Sở GD&ĐT ...)
+Thời gian: 60
+---
+Câu 1. Giá trị của biểu thức √16 + √9 là:
+A. 5
+B. 7
+C. 25
+D. 12
+Đáp án: B
+Giải: √16 = 4, √9 = 3 nên 4 + 3 = 7.
+
+Câu 2. Phương trình x² − 5x + 6 = 0 có tập nghiệm là:
+A. {1; 6}
+B. {−2; −3}
+C. {2; 3}
+D. {−1; 6}
+Đáp án: C
+Giải: Δ = 1 nên x = (5 ± 1) / 2, tức là x = 3 hoặc x = 2.

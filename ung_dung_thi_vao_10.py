@@ -26,9 +26,9 @@ import webbrowser
 from urllib.parse import urlparse, parse_qs
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-PORT = int(os.environ.get("PORT", "8100"))
+PORT = int(os.environ.get("PORT", "8000"))
 NGAY_THI = "2027-06-01"   # Ngày thi dự kiến (sửa theo tỉnh/thành của bạn)
-# cloudflared tunnel --url http://localhost:8100
+# cloudflared tunnel --url http://localhost:8000
 # ---- Cấu hình TRỢ LÝ AI ----
 API_KEY = ""                 # Dán khóa API Anthropic vào giữa hai dấu ngoặc kép (KHÔNG chia sẻ file khi đã dán khóa)
 MODEL_AI = "claude-opus-5-5" # Mô hình AI sử dụng
@@ -2352,8 +2352,10 @@ GIOI_HAN_AI_MOI_GIO = 40      # Số tin nhắn AI tối đa mỗi tài khoản 
 SO_DE_MOI_LOAI = 6            # Mỗi loại đề (giữa kì, cuối kì...) của mỗi môn có bao nhiêu đề ôn luyện
 
 DUONG_DAN = os.path.dirname(os.path.abspath(__file__))
-FILE_TAI_KHOAN = os.path.join(DUONG_DAN, "tai_khoan.json")   # KHÔNG chia sẻ file này cho người khác
-FILE_LOP_HOC = os.path.join(DUONG_DAN, "du_lieu_lop.json")
+THU_MUC_DU_LIEU = os.path.abspath(os.environ.get("ONTHI10_DATA_DIR", DUONG_DAN))
+os.makedirs(THU_MUC_DU_LIEU, exist_ok=True)
+FILE_TAI_KHOAN = os.path.join(THU_MUC_DU_LIEU, "tai_khoan.json")   # KHÔNG chia sẻ file này cho người khác
+FILE_LOP_HOC = os.path.join(THU_MUC_DU_LIEU, "du_lieu_lop.json")
 THU_MUC_DE_THI = os.path.join(DUONG_DAN, "de_thi")
 THOI_HAN_PHIEN = 30 * 24 * 3600
 KHOA_DONG_BO = ("ls10", "soNoi", "da_toan", "da_van", "da_anh", "chat10", "dt_best", "dongtu")
