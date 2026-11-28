@@ -17,6 +17,7 @@
 ==============================================================
 """
 import base64
+import gzip
 import html
 import json
 import os
@@ -1489,10 +1490,7 @@ BAI_NOI.update({
 # ==============================================================
 # 5. TRỢ LÝ AI HỖ TRỢ HỌC TẬP
 # ==============================================================
-try:
-    import anthropic
-except ImportError:
-    anthropic = None
+anthropic = None
 
 HUONG_DAN_AI = """Bạn là "Thầy Cô AI" - trợ lý học tập thân thiện giúp học sinh lớp 9 Việt Nam ôn thi tuyển sinh vào lớp 10, gồm ba môn Toán, Ngữ văn và Tiếng Anh (theo chương trình giáo dục phổ thông hiện hành).
 Cách trả lời:
@@ -1508,16 +1506,24 @@ _client_ai = None
 
 def co_ai():
     """Kiểm tra đã đủ điều kiện dùng AI thật chưa."""
-    if anthropic is None:
-        return False, "Chưa cài thư viện anthropic (chạy: pip install anthropic)"
+    global anthropic
     if not (API_KEY or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         return False, "Chưa có khóa API (điền API_KEY trong file hoặc đặt biến ANTHROPIC_API_KEY)"
+    if anthropic is None:
+        try:
+            import anthropic as thu_vien
+        except ImportError:
+            return False, "Chưa cài thư viện anthropic (chạy: pip install anthropic)"
+        anthropic = thu_vien
     return True, "Đã kết nối AI"
 
 
 def lay_client():
-    global _client_ai
+    global _client_ai, anthropic
     if _client_ai is None:
+        if anthropic is None:
+            import anthropic as thu_vien
+            anthropic = thu_vien
         _client_ai = anthropic.Anthropic(api_key=API_KEY) if API_KEY else anthropic.Anthropic()
     return _client_ai
 
@@ -2232,23 +2238,62 @@ def loai_cau_trung():
 loai_cau_trung()
 
 
+_HTML_BYTES = None
+_HTML_GZIP = None
+
+
 class XuLy(BaseHTTPRequestHandler):
-    def gui(self, noi_dung, loai="application/json", ma=200):
-        data = noi_dung.encode("utf-8")
+    protocol_version = "HTTP/1.1"
+
+    def _chap_nhan_gzip(self):
+        for phan in self.headers.get("Accept-Encoding", "").split(","):
+            ten, *tham_so = phan.split(";")
+            if ten.strip().lower() != "gzip":
+                continue
+            for t in tham_so:
+                khoa, _, gia_tri = t.strip().partition("=")
+                if khoa.lower() == "q":
+                    try:
+                        if float(gia_tri) == 0:
+                            return False
+                    except ValueError:
+                        pass
+            return True
+        return False
+
+    def gui_bytes(self, data, loai="application/json", ma=200, cookie=None,
+                  cache="no-store", da_nen=None):
+        da_nen_gzip = None
+        if self._chap_nhan_gzip():
+            if da_nen is not None:
+                da_nen_gzip = da_nen
+            elif len(data) >= 1024:
+                da_nen_gzip = gzip.compress(data, compresslevel=1)
+        if da_nen_gzip is not None:
+            data = da_nen_gzip
         self.send_response(ma)
         self.send_header("Content-Type", loai + "; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Vary", "Accept-Encoding")
+        if da_nen_gzip is not None:
+            self.send_header("Content-Encoding", "gzip")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(data)
 
+    def gui(self, noi_dung, loai="application/json", ma=200):
+        self.gui_bytes(noi_dung.encode("utf-8"), loai=loai, ma=ma)
+
     def gui_json(self, obj, ma=200):
-        self.gui(json.dumps(obj, ensure_ascii=False), ma=ma)
+        self.gui(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), ma=ma)
 
     def do_GET(self):
         p = urlparse(self.path).path
         if p in ("/", "/index.html"):
-            self.gui(HTML.replace("__NGAY_THI__", NGAY_THI), "text/html")
+            data = _HTML_BYTES or HTML.replace("__NGAY_THI__", NGAY_THI).encode("utf-8")
+            return self.gui_bytes(data, "text/html", cache="public, max-age=300", da_nen=_HTML_GZIP)
         elif p == "/api/lythuyet":
             self.gui_json(LY_THUYET)
         elif p == "/api/nghe":
@@ -3248,15 +3293,8 @@ def _het_luot_ai(khoa):
 # 5. GẮN VÀO MÁY CHỦ CŨ
 # ==============================================================
 def _tra(self, obj, ma=200, cookie=None):
-    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    self.send_response(ma)
-    self.send_header("Content-Type", "application/json; charset=utf-8")
-    self.send_header("Cache-Control", "no-store")
-    self.send_header("Content-Length", str(len(data)))
-    if cookie:
-        self.send_header("Set-Cookie", cookie)
-    self.end_headers()
-    self.wfile.write(data)
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    self.gui_bytes(data, ma=ma, cookie=cookie)
 
 
 def _lay_token(self):
@@ -4982,13 +5020,8 @@ taiTuLuan();
 
 
 def _tra_nc(self, obj, ma=200):
-    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    self.send_response(ma)
-    self.send_header("Content-Type", "application/json; charset=utf-8")
-    self.send_header("Cache-Control", "no-store")
-    self.send_header("Content-Length", str(len(data)))
-    self.end_headers()
-    self.wfile.write(data)
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    self.gui_bytes(data, ma=ma)
 
 
 def dich_google(van_ban, nguon="auto", dich="vi"):
@@ -5113,15 +5146,9 @@ def _khoa_cau(c):
     return c["hoi"].strip(), tuple(c["lua_chon"])
 
 
-def _bo_sung_cau(mon, cau):
-    if not any(_khoa_cau(c) == _khoa_cau(cau) for c in mon["cau"]):
-        mon["cau"].append(cau)
-        return True
-    return False
-
-
 def _tao_du_cau(mon, dang, so_can, ham_tao):
     da_co = {_khoa_cau(c) for c in mon["cau"] if c.get("dang") == dang}
+    tat_ca = {_khoa_cau(c) for c in mon["cau"]}
     so_da = len(da_co)
     for n in range(1, max(80, so_can * 8) + 1):
         if so_da >= so_can:
@@ -5130,9 +5157,10 @@ def _tao_du_cau(mon, dang, so_can, ham_tao):
         if not c:
             continue
         k = _khoa_cau(c)
-        if k not in da_co:
-            _bo_sung_cau(mon, c)
+        if k not in da_co and k not in tat_ca:
+            mon["cau"].append(c)
             da_co.add(k)
+            tat_ca.add(k)
             so_da += 1
     if so_da < so_can:
         raise RuntimeError("Không tạo đủ câu cho %s/%s: %d/%d" % (mon["ten"], dang, so_da, so_can))
@@ -6965,7 +6993,7 @@ _DA_LOP = False
 
 
 def nang_cap_lop_hoc(g):
-    global _DA_LOP
+    global _DA_LOP, _HTML_BYTES, _HTML_GZIP
     if _DA_LOP:
         return
     _DA_LOP = True
@@ -6999,6 +7027,8 @@ def nang_cap_lop_hoc(g):
     h = h.replace("</head>", "<style>\n" + CSS_LOP_HOC + "\n</style>\n</head>", 1)
     h = h.replace("</body>", "<script>\n" + JS_LOP_HOC + "\n</script>\n</body>", 1)
     g["HTML"] = h
+    _HTML_BYTES = h.replace("__NGAY_THI__", g["NGAY_THI"]).encode("utf-8")
+    _HTML_GZIP = gzip.compress(_HTML_BYTES, compresslevel=6)
     print("  Lớp học: phân quyền giáo viên, bài tập, nhận xét, chat và video nhóm")
 
 
@@ -7441,7 +7471,8 @@ if __name__ == "__main__":
     print("  🤖 Trợ lý AI: " + ("BẬT - " + MODEL_AI if _duoc else "OFFLINE - " + _ly_do))
     print("  ⛔ Nhấn Ctrl + C để dừng")
     print("=" * 56)
-    threading.Timer(1, lambda: webbrowser.open(url)).start()
+    if not os.environ.get("RENDER"):
+        threading.Timer(1, lambda: webbrowser.open(url)).start()
     try:
         may_chu.serve_forever()
     except KeyboardInterrupt:
